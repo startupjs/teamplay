@@ -201,9 +201,7 @@ export async function setPublicDoc (segments, value, deleteValue = false) {
     if (typeof value !== 'object') throw Error(ERRORS.notObject(segments, value))
     const oldDoc = stripIdFields(docState.snapshot || {}, idFields)
     const diff = jsonDiff(oldDoc, value, diffMatchPatch)
-    return new Promise((resolve, reject) => {
-      doc.submitOp(diff, err => err ? reject(err) : resolve())
-    })
+    return submitDiff(doc, diff)
   } else {
     // > modify existing doc. Partial doc modification
     const oldDoc = docState.snapshot || {}
@@ -214,10 +212,24 @@ export async function setPublicDoc (segments, value, deleteValue = false) {
       set(segments.slice(2), normalizeUndefined(value), newDoc)
     }
     const diff = jsonDiff(oldDoc, newDoc, diffMatchPatch)
-    return new Promise((resolve, reject) => {
-      doc.submitOp(diff, err => err ? reject(err) : resolve())
-    })
+    return submitDiff(doc, diff)
   }
+}
+
+// A write whose diff is empty (a set, assign, add or del that changes nothing)
+// submits no op. ShareDB would commit, store and publish the empty op as a new
+// version of the doc, and every subscriber would receive it. The write still
+// resolves only after the doc's earlier writes are acknowledged, as the empty
+// op's acknowledgement made it wait before
+function submitDiff (doc, diff) {
+  return new Promise((resolve, reject) => {
+    if (diff.length === 0) {
+      if (doc.hasPending()) doc.whenNothingPending(() => resolve())
+      else resolve()
+      return
+    }
+    doc.submitOp(diff, err => err ? reject(err) : resolve())
+  })
 }
 
 export async function setPublicDocReplace (segments, value) {
