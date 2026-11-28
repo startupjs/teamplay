@@ -38,7 +38,7 @@ On the server side to add aggregation use `backend.addAggregate(collection, quer
 
 * `collection`: collection name
 * `queryName`: query name (alias)
-* `cb(params, shareRequest)`: async function that returns a query object or throw an error
+* `cb(params, shareRequest)`: async function that returns a query object or throws an error. The client reads the message of a `PublicAggregationError` (`import { PublicAggregationError } from '@teamplay/server-aggregate'`) or of a string the function returns; any other error reaches the client as `Could not load this data.`, and the server logs only its category and a fingerprint, because a driver's error may hold query values
 * `options.shouldRequery(input)`: optional synchronous mutation filter. Return `true` when the aggregation can change. Errors and non-boolean results fail open and requery.
 * `options.pollDebounce`: optional non-negative ShareDB poll debounce override
 * `options.pollInterval`: optional non-negative safety polling interval. Use `0` only when `shouldRequery` covers every relevant mutation.

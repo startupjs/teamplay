@@ -1,4 +1,4 @@
-import ShareDBAccessError from './error.js'
+import ShareDBAccessError, { PublicAggregationError } from './error.js'
 import { ACCESS_ERROR_CODES } from './constants.js'
 
 const {
@@ -6,6 +6,34 @@ const {
   ERR_ACCESS_NO_SERVER_AGGREGATE_NAME,
   ERR_ACCESS_IN_SERVER_QUERY
 } = ACCESS_ERROR_CODES
+
+export { PublicAggregationError }
+
+// what the client reads when a query factory fails with an error that isn't a PublicAggregationError
+export const FACTORY_ERROR_MESSAGE = 'Could not load this data.'
+
+function isPublicAggregationError (error) {
+  try { return error instanceof PublicAggregationError } catch { return false }
+}
+
+// A driver's error message, and even its stack, may hold query values: only a
+// fixed category and a bounded fingerprint of the stack reach the server log,
+// enough to tell repeated failures apart and find them in a local run
+function logFactoryError (error) {
+  let category = 'unknown'
+  let fingerprint = 2166136261
+  try {
+    if (error instanceof TypeError) category = 'TypeError'
+    else if (error instanceof RangeError) category = 'RangeError'
+    else if (error instanceof Error) category = 'Error'
+    const stack = error?.stack
+    if (typeof stack === 'string') {
+      const length = Math.min(stack.length, 8192)
+      for (let i = 0; i < length; i++) fingerprint = Math.imul(fingerprint ^ stack.charCodeAt(i), 16777619)
+    }
+  } catch {}
+  console.error('[server-aggregate] query factory failed', { category, fingerprint: (fingerprint >>> 0).toString(16) })
+}
 
 export default (backend, {
   customCheck,
@@ -58,7 +86,9 @@ export default (backend, {
     try {
       serverQuery = await definition.queryFunction(queryParams, shareRequest)
     } catch (err) {
-      throw new ShareDBAccessError(ERR_ACCESS_IN_SERVER_QUERY, err.message)
+      if (isPublicAggregationError(err)) throw new ShareDBAccessError(ERR_ACCESS_IN_SERVER_QUERY, err.message)
+      logFactoryError(err)
+      throw new ShareDBAccessError(ERR_ACCESS_IN_SERVER_QUERY, FACTORY_ERROR_MESSAGE)
     }
 
     if (isString(serverQuery)) throw new ShareDBAccessError(ERR_ACCESS_IN_SERVER_QUERY, serverQuery)
