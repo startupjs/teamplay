@@ -74,6 +74,16 @@ export function set (segments, value, tree = dataTree) {
     dataNode[key] = value
     return
   }
+  // nothing to diff against (the key is empty or holds a primitive): assign
+  // without reading the key through the observable proxy. That read would
+  // subscribe the running reaction (a component's render creating an
+  // object-valued $(), for example), and the write right after would queue
+  // that same reaction again
+  const existing = dataNodeRaw?.[key]
+  if (existing == null || typeof existing !== 'object') {
+    dataNode[key] = value
+    return
+  }
   // instead of just setting the new value `dataNode[key] = value` we want
   // to deeply update it to prevent unnecessary reactivity triggers.
   const newValue = setDiffDeep(dataNode[key], value)
