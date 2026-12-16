@@ -1,10 +1,10 @@
 // Observers rendered in a SuspenseGroup's first load: the group reveals them
 // together, and after that they keep their DOM and state when they re-render
 // or suspend again (no remount), while a later suspension stays local.
-import { createElement as el, useState } from 'react'
+import { createElement as el, lazy, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from '@jest/globals'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
-import { $, observer, SuspenseGroup } from '../src/index.ts'
+import { $, observer, SuspenseGroup, useSuspenseGroupScheduleUpdate } from '../src/index.ts'
 import connect from '../src/connect/test.js'
 import { runGc } from '../test/_helpers.js'
 
@@ -120,6 +120,195 @@ describe('SuspenseGroup first load', () => {
     })
     expect(container.querySelector('[data-testid="loader"]')).toBe(node)
     expect(mounts).toBe(1)
+  })
+
+  it('keeps a later suspension local for an observer that gave the group its first-load promise', async () => {
+    const first = deferred()
+    const again = deferred()
+    const $load = $(false)
+    let firstReady = false
+    let againReady = false
+    let mounts = 0
+
+    const Loader = observer(() => {
+      const scheduleGroupUpdate = useSuspenseGroupScheduleUpdate()
+      useState(() => { mounts++ })
+      if (!firstReady) {
+        scheduleGroupUpdate(first.promise)
+        throw first.promise
+      }
+      if ($load.get() && !againReady) throw again.promise
+      return el('div', { 'data-testid': 'loader' }, $load.get() ? 'Loaded' : 'Idle')
+    })
+    const Sibling = observer(() => el('div', { 'data-testid': 'sibling' }, 'Sibling'))
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Loader), el(Sibling))
+    )
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeTruthy()
+
+    await act(async () => {
+      firstReady = true
+      first.resolve()
+      await first.promise
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="loader"]')?.textContent).toBe('Idle')
+    })
+    const node = container.querySelector('[data-testid="loader"]')
+    const sibling = container.querySelector('[data-testid="sibling"]')
+    const firstMounts = mounts
+
+    await act(async () => {
+      $load.set(true)
+      await Promise.resolve()
+    })
+
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+    expect(sibling.style.display).not.toBe('none')
+
+    await act(async () => {
+      againReady = true
+      again.resolve()
+      await again.promise
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="loader"]')?.textContent).toBe('Loaded')
+    })
+    expect(container.querySelector('[data-testid="loader"]')).toBe(node)
+    expect(mounts).toBe(firstMounts)
+  })
+})
+
+describe('SuspenseGroup first load with a lazy component', () => {
+  it('reveals once a lazy component below a first-load observer loads', async () => {
+    let resolveLazy
+    const Lazy = lazy(() => new Promise(resolve => {
+      resolveLazy = () => resolve({ default: () => el('span', { 'data-testid': 'lazy' }, 'Lazy') })
+    }))
+    const Page = observer(() => el('div', {}, el(Lazy), el('span', { 'data-testid': 'beside' }, 'Beside')))
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Page))
+    )
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeTruthy()
+
+    await act(async () => { resolveLazy() })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+    })
+    expect(container.querySelector('[data-testid="lazy"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="beside"]')).toBeTruthy()
+  })
+
+  it('waits for the promises given to the group, then for the lazy component', async () => {
+    const given = deferred()
+    let givenReady = false
+    let resolveLazy
+    const Lazy = lazy(() => new Promise(resolve => {
+      resolveLazy = () => resolve({ default: () => el('span', { 'data-testid': 'lazy' }, 'Lazy') })
+    }))
+    const Given = observer(() => {
+      const scheduleGroupUpdate = useSuspenseGroupScheduleUpdate()
+      if (!givenReady) {
+        scheduleGroupUpdate(given.promise)
+        throw given.promise
+      }
+      return el('div', { 'data-testid': 'given' }, 'Given')
+    })
+    const Page = observer(() => el('div', {}, el(Lazy)))
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Given), el(Page))
+    )
+
+    await act(async () => {
+      givenReady = true
+      given.resolve()
+      await given.promise
+    })
+    // the lazy component still loads: nothing shows yet
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="given"]')).toBeFalsy()
+
+    await act(async () => { resolveLazy() })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lazy"]')).toBeTruthy()
+    })
+    expect(container.querySelector('[data-testid="given"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+  })
+
+  it('keeps its first-load observers mounted after the reveal, and gives a later observer its own boundary', async () => {
+    let resolveLazy
+    const Lazy = lazy(() => new Promise(resolve => {
+      resolveLazy = () => resolve({ default: () => el('span', { 'data-testid': 'lazy' }, 'Lazy') })
+    }))
+    const later = deferred()
+    const $label = $('first')
+    const $showLater = $(false)
+    let laterReady = false
+    let mounts = 0
+
+    const Later = observer(() => {
+      if (!laterReady) throw later.promise
+      return el('span', { 'data-testid': 'later' }, 'Later')
+    })
+    const Page = observer(() => {
+      useState(() => { mounts++ })
+      return el('div', {},
+        el(Lazy),
+        el('span', { 'data-testid': 'label' }, $label.get()),
+        $showLater.get() ? el(Later) : null
+      )
+    })
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Page))
+    )
+    await act(async () => { resolveLazy() })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="label"]')).toBeTruthy()
+    })
+    const node = container.querySelector('[data-testid="label"]')
+    const firstMounts = mounts
+
+    act(() => { $label.set('second') })
+
+    expect(container.querySelector('[data-testid="label"]')).toBe(node)
+    expect(node.textContent).toBe('second')
+    expect(mounts).toBe(firstMounts)
+
+    await act(async () => {
+      $showLater.set(true)
+      await Promise.resolve()
+    })
+
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+    expect(node.parentElement.style.display).not.toBe('none')
+
+    await act(async () => {
+      laterReady = true
+      later.resolve()
+      await later.promise
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="later"]')).toBeTruthy()
+    })
+    expect(container.querySelector('[data-testid="label"]')).toBe(node)
+    expect(mounts).toBe(firstMounts)
   })
 })
 

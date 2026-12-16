@@ -670,7 +670,14 @@ the reveal and React never remounts it (state, DOM nodes and effects stay).
 Until the reveal, that boundary's fallback suspends again with a promise the
 group settles on its next retry or on the reveal, so a first-load suspension
 still reaches the group's single fallback; after the reveal it renders the
-observer's own fallback.
+observer's own fallback. The group counts the promises it was given
+(`scheduleUpdate()`, which teamplay's hooks call before they suspend). A
+first-load suspension with none of them pending waits for a promise nobody
+retries the group for (`React.lazy`, `use()`), so the group renders the rest of
+its first load with bare wrappers: the promise then reaches the group's
+boundary, which retries when it settles. Each wrapper keeps the shape of its
+first render, so a bare one never remounts either; a later suspension in it
+hides the group's content until it settles.
 
 ## Diagnostics
 

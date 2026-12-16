@@ -57,9 +57,18 @@ function createSuspenseGroupStore () {
   const scheduled = new WeakSet()
 
   let nextRetry
+  let pendingUpdates = 0
   const store = {
     createdAt: Date.now(),
     hasRevealedContent: false,
+    // set when the first load suspends on a promise the group was not given
+    // (React.lazy, use()): the wrappers then render their contents bare until
+    // the reveal, so the promise reaches the group's boundary, which retries
+    // when it settles
+    rendersBareUntilReveal: false,
+    hasPendingUpdates () {
+      return pendingUpdates > 0
+    },
     whenRetried () {
       if (!nextRetry) {
         let resolve
@@ -84,8 +93,10 @@ function createSuspenseGroupStore () {
       if (!promise?.then) throw Error('scheduleUpdate() expects a promise')
       if (scheduled.has(promise)) return
       scheduled.add(promise)
+      pendingUpdates++
 
       const retry = () => {
+        pendingUpdates--
         version++
         store.retried()
         for (const listener of listeners) listener()
@@ -101,8 +112,15 @@ function createSuspenseGroupStore () {
 // boundary (one shared fallback for the first load); after it, the wrapper's
 // own fallback shows in its place.
 function GroupDeferredFallback ({ store, fallback }) {
-  if (!store.hasRevealedContent) throw store.whenRetried()
-  return fallback
+  if (store.hasRevealedContent) return fallback
+  // the group retries when the promises it was given settle; the boundary
+  // checks again then
+  if (store.hasPendingUpdates()) throw store.whenRetried()
+  // Nothing the group was given is pending, so this boundary waits for a
+  // promise nobody retries the group for: the first load goes on with bare
+  // wrappers (a retry right away), and the promise reaches the group's boundary.
+  store.rendersBareUntilReveal = true
+  throw Promise.resolve()
 }
 
 // A wrapper whose render React discarded before it mounted never subscribes,
@@ -150,6 +168,7 @@ export default function wrapIntoSuspense ({
 
   let SuspenseWrapper = (props, ref) => {
     const suspenseGroup = useContext(SuspenseGroupContext)
+    const rendersBareRef = useRef()
     const componentId = useId()
     const componentMetaRef = useRef()
     const admRef = useRef()
@@ -265,15 +284,19 @@ export default function wrapIntoSuspense ({
       el(Component, props)
     )
     const hasCustomFallback = suspenseProps !== DEFAULT_SUSPENSE_PROPS
+    if (!suspenseGroup || hasCustomFallback) return el(Suspense, suspenseProps, contents)
     // The same element type on every render (a type change at this spot
-    // would remount the whole subtree): inside a group, a boundary whose
-    // fallback defers to the group until its first reveal.
-    return suspenseGroup && !hasCustomFallback
-      ? el(Suspense, {
-        ...suspenseProps,
-        fallback: el(GroupDeferredFallback, { store: suspenseGroup, fallback: suspenseProps.fallback })
-      }, contents)
-      : el(Suspense, suspenseProps, contents)
+    // would remount the whole subtree), decided on the first one: inside a
+    // group, a boundary whose fallback defers to the group until its first
+    // reveal, or the contents bare in a first load that renders bare.
+    if (rendersBareRef.current === undefined) {
+      rendersBareRef.current = suspenseGroup.rendersBareUntilReveal && !suspenseGroup.hasRevealedContent
+    }
+    if (rendersBareRef.current) return contents
+    return el(Suspense, {
+      ...suspenseProps,
+      fallback: el(GroupDeferredFallback, { store: suspenseGroup, fallback: suspenseProps.fallback })
+    }, contents)
   }
 
   // pipe only displayName because forwardRef render function

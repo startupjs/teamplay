@@ -142,7 +142,10 @@ thrown directly while rendering an `observer()` component. After the initial
 content commits, observer boundaries become local again so a later suspended
 interaction does not hide the whole revealed group. An observer rendered in the
 initial load stays mounted through the reveal: it keeps its state and DOM when
-it re-renders or suspends again later. An observer with an
+it re-renders or suspends again later. If the initial load also waits for a
+promise the group was not given (a `React.lazy` component, `use()`), the
+observers of that load suspend to the group's boundary instead, as before the
+reveal, including later. An observer with an
 explicit `suspenseProps.fallback` always keeps its own boundary. Outside
 `SuspenseGroup`, observer behavior is unchanged.
 
