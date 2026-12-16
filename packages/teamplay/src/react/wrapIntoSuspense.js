@@ -42,6 +42,7 @@ function GroupCommitMarker ({ store }) {
   // React 19 runs no layout effect on the server and no longer warns about it
   useLayoutEffect(() => {
     store.hasRevealedContent = true
+    store.retried()
   }, [store])
   return null
 }
@@ -55,9 +56,23 @@ function createSuspenseGroupStore () {
   const listeners = new Set()
   const scheduled = new WeakSet()
 
-  return {
+  let nextRetry
+  const store = {
     createdAt: Date.now(),
     hasRevealedContent: false,
+    whenRetried () {
+      if (!nextRetry) {
+        let resolve
+        const promise = new Promise(_resolve => { resolve = _resolve })
+        nextRetry = { promise, resolve }
+      }
+      return nextRetry.promise
+    },
+    retried () {
+      const current = nextRetry
+      nextRetry = undefined
+      current?.resolve()
+    },
     subscribe (listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -72,11 +87,22 @@ function createSuspenseGroupStore () {
 
       const retry = () => {
         version++
+        store.retried()
         for (const listener of listeners) listener()
       }
       promise.then(retry, retry)
     }
   }
+  return store
+}
+
+// The fallback of a wrapper's own boundary inside a SuspenseGroup: until the
+// group's first reveal it suspends too, so the suspension reaches the group's
+// boundary (one shared fallback for the first load); after it, the wrapper's
+// own fallback shows in its place.
+function GroupDeferredFallback ({ store, fallback }) {
+  if (!store.hasRevealedContent) throw store.whenRetried()
+  return fallback
 }
 
 // A wrapper whose render React discarded before it mounted never subscribes,
@@ -124,9 +150,6 @@ export default function wrapIntoSuspense ({
 
   let SuspenseWrapper = (props, ref) => {
     const suspenseGroup = useContext(SuspenseGroupContext)
-    const inheritsSuspense = (
-      !!suspenseGroup && !suspenseGroup.hasRevealedContent
-    )
     const componentId = useId()
     const componentMetaRef = useRef()
     const admRef = useRef()
@@ -242,8 +265,14 @@ export default function wrapIntoSuspense ({
       el(Component, props)
     )
     const hasCustomFallback = suspenseProps !== DEFAULT_SUSPENSE_PROPS
-    return inheritsSuspense && !hasCustomFallback
-      ? contents
+    // The same element type on every render (a type change at this spot
+    // would remount the whole subtree): inside a group, a boundary whose
+    // fallback defers to the group until its first reveal.
+    return suspenseGroup && !hasCustomFallback
+      ? el(Suspense, {
+        ...suspenseProps,
+        fallback: el(GroupDeferredFallback, { store: suspenseGroup, fallback: suspenseProps.fallback })
+      }, contents)
       : el(Suspense, suspenseProps, contents)
   }
 

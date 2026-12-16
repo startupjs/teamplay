@@ -664,6 +664,14 @@ boundaries become local again. This preserves the shared startup fallback while
 preventing a later interaction that mounts a suspending observer from hiding or
 restarting the entire committed group.
 
+Inside a group, a default observer wrapper renders its own `Suspense` boundary
+from its first render, so its element tree has the same shape before and after
+the reveal and React never remounts it (state, DOM nodes and effects stay).
+Until the reveal, that boundary's fallback suspends again with a promise the
+group settles on its next retry or on the reveal, so a first-load suspension
+still reaches the group's single fallback; after the reveal it renders the
+observer's own fallback.
+
 ## Diagnostics
 
 Opt-in diagnostics live in [packages/teamplay/src/diagnostics](./packages/teamplay/src/diagnostics) and are documented in [docs/guide/diagnostics.md](./docs/guide/diagnostics.md).
