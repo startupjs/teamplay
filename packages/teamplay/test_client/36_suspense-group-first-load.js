@@ -207,6 +207,58 @@ describe('SuspenseGroup first load with a lazy component', () => {
     expect(container.querySelector('[data-testid="beside"]')).toBeTruthy()
   })
 
+  it('reveals once the chunk of a lazy component, a first-load observer\'s only child, resolves', async () => {
+    let resolveLazy
+    const Lazy = lazy(() => new Promise(resolve => {
+      resolveLazy = () => resolve({ default: () => el('span', { 'data-testid': 'lazy' }, 'Lazy') })
+    }))
+    const Shell = observer(() => el(Lazy))
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Shell))
+    )
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeTruthy()
+
+    await act(async () => { resolveLazy() })
+    await untilTurns(() => container.querySelector('[data-testid="lazy"]'))
+
+    expect(container.querySelector('[data-testid="lazy"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+  })
+
+  it('reveals once a load the group was not given settles (a preloadable component)', async () => {
+    // a component whose code can load ahead: it throws its own load's promise,
+    // which nothing gives to the group, until the code is there
+    const load = deferred()
+    let loaded
+    const preload = () => load.promise.then(module => { loaded = module })
+    let pending
+    function Preloadable () {
+      if (!loaded) throw (pending ??= preload())
+      return el(loaded.Panel)
+    }
+    const Shell = observer(() => el('div', {}, el(Preloadable), el('span', { 'data-testid': 'beside' }, 'Beside')))
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Shell))
+    )
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeTruthy()
+
+    await act(async () => {
+      load.resolve({ Panel: () => el('span', { 'data-testid': 'panel' }, 'Panel') })
+      await pending
+    })
+    await untilTurns(() => container.querySelector('[data-testid="panel"]'))
+
+    expect(container.querySelector('[data-testid="panel"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="beside"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+  })
+
   it('waits for the promises given to the group, then for the lazy component', async () => {
     const given = deferred()
     let givenReady = false
@@ -370,6 +422,14 @@ describe('SuspenseGroup first load with a lazy component, later', () => {
     expect(mounts).toBe(firstMounts)
   })
 })
+
+// lets React retry for up to `turns` event-loop turns, until `check` passes:
+// a fallback still up after them stays up (counted turns, not a timeout)
+async function untilTurns (check, turns = 20) {
+  for (let turn = 0; turn < turns && !check(); turn++) {
+    await act(() => new Promise(resolve => setImmediate(resolve)))
+  }
+}
 
 function deferred () {
   let resolveDeferred
