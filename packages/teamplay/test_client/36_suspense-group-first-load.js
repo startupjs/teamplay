@@ -312,6 +312,65 @@ describe('SuspenseGroup first load with a lazy component', () => {
   })
 })
 
+describe('SuspenseGroup first load with a lazy component, later', () => {
+  // the price of no remount: a first load with a lazy component renders its
+  // observers bare, so a later suspension in one of them shows the group's
+  // fallback (its nodes and state kept) until it settles
+  it('keeps the node of a first-load observer that suspends later, behind the group fallback', async () => {
+    let resolveLazy
+    const Lazy = lazy(() => new Promise(resolve => {
+      resolveLazy = () => resolve({ default: () => el('span', { 'data-testid': 'lazy' }, 'Lazy') })
+    }))
+    const wake = deferred()
+    const $load = $(false)
+    let ready = false
+    let mounts = 0
+
+    const Page = observer(() => {
+      useState(() => { mounts++ })
+      if ($load.get() && !ready) throw wake.promise
+      return el('div', {},
+        el(Lazy),
+        el('span', { 'data-testid': 'label' }, $load.get() ? 'Loaded' : 'Idle')
+      )
+    })
+
+    const { container } = render(
+      el(SuspenseGroup, {
+        fallback: el('div', { 'data-testid': 'group-fallback' }, 'Loading')
+      }, el(Page))
+    )
+    await act(async () => { resolveLazy() })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="label"]')).toBeTruthy()
+    })
+    const node = container.querySelector('[data-testid="label"]')
+    const firstMounts = mounts
+
+    await act(async () => {
+      $load.set(true)
+      await Promise.resolve()
+    })
+
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="label"]')).toBe(node)
+    expect(node.parentElement.style.display).toBe('none')
+
+    await act(async () => {
+      ready = true
+      wake.resolve()
+      await wake.promise
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="label"]')?.textContent).toBe('Loaded')
+    })
+    expect(container.querySelector('[data-testid="label"]')).toBe(node)
+    expect(container.querySelector('[data-testid="group-fallback"]')).toBeFalsy()
+    expect(mounts).toBe(firstMounts)
+  })
+})
+
 function deferred () {
   let resolveDeferred
   const promise = new Promise(resolve => { resolveDeferred = resolve })
