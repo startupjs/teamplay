@@ -279,6 +279,13 @@ The public data tree lives in [packages/teamplay/src/orm/dataTree.js](./packages
 - `dataTree` is the observable wrapper.
 - public ShareDB docs are mirrored into this tree.
 
+A plain object or array written into the tree (a local `set()`, a doc's data
+linked again) is diffed into the objects already there
+([packages/teamplay/src/utils/setDiffDeep.js](./packages/teamplay/src/utils/setDiffDeep.js)),
+so only the readers of the values that changed run again. An array written
+shorter loses the items past its new length one by one, from the end, as
+`splice()` does, in one batch: the reader of a dropped item runs again, once.
+
 Document signals read from this tree once docs are fetched/subscribed. Writes to public document paths flow back to ShareDB through `setPublicDoc()` / related helpers. Those helpers:
 
 - validate public document paths,
