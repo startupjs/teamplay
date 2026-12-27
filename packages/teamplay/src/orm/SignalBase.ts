@@ -483,7 +483,7 @@ export class Signal<TValue = unknown> extends Function {
   /** Recursively diff objects and arrays. Local mutations are applied synchronously. */
   async setDiffDeep (value: TValue): Promise<void> {
     if (arguments.length > 1) throw Error('Signal.setDiffDeep() expects a single argument')
-    await runInBatch(() => setDiffDeepOnSignal(this, value))
+    await writeTogether(this, () => setDiffDeepOnSignal(this, value))
   }
 
   /**
@@ -497,13 +497,9 @@ export class Signal<TValue = unknown> extends Function {
     if (typeof object !== 'object') {
       throw Error('Signal.setEach() expects an object argument, got: ' + typeof object)
     }
-    await runInBatch(async () => {
-      const promises = []
-      for (const key of Object.keys(object)) {
-        promises.push(this[key].setReplace(object[key]))
-      }
-      await Promise.all(promises)
-    })
+    await writeTogether(this, () => Promise.all(
+      Object.keys(object).map(key => this[key].setReplace(object[key]))
+    ))
   }
 
   /**
@@ -727,8 +723,26 @@ export class Signal<TValue = unknown> extends Function {
   // async splice () {}
 }
 
+// Observers of a grouped write run once, after its last change. A batch holds
+// back every reaction of the app, so for a public document it ends as soon as
+// the changes are applied locally: it must not wait for the server to
+// acknowledge them. Private data has no server to wait for.
+async function writeTogether ($signal, write) {
+  if (!isPublicCollection($signal[SEGMENTS][0])) {
+    await runInBatch(write)
+    return
+  }
+  let written
+  runInBatch(() => { written = write() })
+  await written
+}
+
 function setDiffDeepOnSignal ($target, value) {
   if ($target[SEGMENTS].length === 0) throw Error('Can\'t set the root signal data')
+  // A public document changes in place while it is compared with the value, and
+  // the value may hold parts of that document (two lists exchanged, a list kept
+  // in another field)
+  if (isPublicCollection($target[SEGMENTS][0])) value = deepCopy(value)
   const pending = []
   diffDeepOnSignal($target, $target.peek(), value, pending)
   return Promise.all(pending)

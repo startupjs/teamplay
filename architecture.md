@@ -517,6 +517,11 @@ $counter.increment(1)
 
 The runtime should route the operation correctly and produce clear errors when a path cannot be mutated, such as top-level query arrays or aggregation rows.
 
+Observers see a change once and whole:
+
+- a grouped write (`setEach()`, `setDiffDeep()`) runs in one batch. A batch holds back every reaction of the app, so on a public document it ends as soon as the change is applied locally, not when the server acknowledges it. The list writes it is made of (`insert`, `remove`, `move`) therefore change a loaded document synchronously;
+- ShareDB applies another client's op, and the undo of a refused one, one component at a time (a changed string is a removal and an insertion). `Doc.js` runs each op of a document it binds in one batch, so no observer reads half of it.
+
 ## React Integration
 
 React integration lives in [packages/teamplay/src/react](./packages/teamplay/src/react). It requires React 19 (`react >= 19.0.0` peer dependency) and is written for React 19's rendering: render attempts React discards or holds before commit (StrictMode double renders, sibling prerendering of a suspended subtree, Suspense retries whose commit React holds for up to 300 ms; see the uncommitted lease grace below), a server renderer that ignores `useLayoutEffect` without a warning, and `<Activity>` (19.2) hiding a subtree without unmounting it. The main public exports are:
