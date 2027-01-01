@@ -329,6 +329,7 @@ await $user.assign({
 ## Notes
 
 - All methods that modify data (`set()`, `setReplace()`, `setNull()`, `setDiff()`, `setDiffDeep()`, `setEach()`, `del()`, `push()`, `pop()`, `increment()`, `add()`, `assign()`) are asynchronous and return Promises. This ensures data consistency with the server.
+- `setEach()` and `setDiffDeep()` are one change for observers: they run once, after the last field is in. On a public document that is as soon as the change is applied locally; other reactions don't wait until the server acknowledges the write.
 - The `get()` method is synchronous and returns the current local value of the signal.
 - These methods can be chained on nested signals, e.g., `$.users[userId].name.set('New Name')`.
 - For public documents, configured identity fields are present in `get()` results and match the document id. `idFields` defaults to `['_id']`; attempts to change configured identity fields are ignored.

@@ -86,6 +86,20 @@ function deepEqualDocData (left, right) {
   return true
 }
 
+// ShareDB applies an op of another client, and the undo of a refused one, one
+// component at a time. A changed string is a removal and an insertion, and an op
+// may change several fields: an observer that ran between two components would
+// read half of the change. Each op is one batch instead. `_otApply` makes every
+// change of a ShareDB doc, and it is synchronous, so nothing is held back for
+// longer than the change itself.
+function applyOpsWhole (doc) {
+  if (Object.prototype.hasOwnProperty.call(doc, '_otApply')) return
+  const applyOp = doc._otApply
+  doc._otApply = function (op, source) {
+    runInBatch(() => { applyOp.call(this, op, source) })
+  }
+}
+
 // The ShareDB doc behind one entry of DocSubscriptions. Its transport calls
 // are made only by the manager's reconcile loop (subscriptionTransport.js),
 // which runs one transition per entry at a time and coalesces racing intents,
@@ -228,6 +242,7 @@ class Doc {
   _listen (doc) {
     if (this._shareDoc === doc) return
     this._unlisten()
+    applyOpsWhole(doc)
     doc.on('load', this._onShareDocLoad)
     doc.on('create', this._onShareDocLoad)
     doc.on('del', this._onShareDocDel)
